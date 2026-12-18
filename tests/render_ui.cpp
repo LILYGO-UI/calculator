@@ -1,12 +1,14 @@
 #include "app.hpp"
 
 #include <cm0/status_bar.h>
+#include <cm0/control_simulator.hpp>
 
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <iostream>
 #include <string>
 #include <vector>
 
@@ -33,17 +35,44 @@ void flush_display(lv_display_t *display, const lv_area_t *area, std::uint8_t *p
     lv_display_flush_ready(display);
 }
 
-bool write_ppm(const char *path, int width, int height)
+void write_ppm(std::ostream &file, int width, int height)
 {
-    std::ofstream file(path, std::ios::binary);
-    if (!file) return false;
     file << "P6\n" << width << ' ' << height << "\n255\n";
     for (const auto &pixel : framebuffer) {
         file.put(static_cast<char>(pixel.red));
         file.put(static_cast<char>(pixel.green));
         file.put(static_cast<char>(pixel.blue));
     }
-    return file.good();
+}
+
+// A host-only, headless panel for checking clients against actual LVGL hit testing.
+// Send a logical "x y" on stdin. stdout contains one P6 frame initially and after each tap.
+void serve_panel(lv_display_t *display, int width, int height)
+{
+    lv_indev_data_t sample{};
+    auto *pointer = lv_indev_create();
+    lv_indev_set_type(pointer, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_display(pointer, display);
+    lv_indev_set_user_data(pointer, &sample);
+    lv_indev_set_read_cb(pointer, [](lv_indev_t *input, lv_indev_data_t *data) {
+        *data = *static_cast<lv_indev_data_t *>(lv_indev_get_user_data(input));
+    });
+    for (;;) {
+        lv_tick_inc(30);
+        lv_refr_now(display);
+        write_ppm(std::cout, width, height);
+        std::cout.flush();
+        int x, y;
+        if (!(std::cin >> x >> y)) break;
+        if (x < 0 || y < 0 || x >= width || y >= height) std::exit(2);
+        sample.point = {x, y};
+        sample.state = LV_INDEV_STATE_PRESSED;
+        lv_indev_read(pointer);
+        lv_tick_inc(60);
+        sample.state = LV_INDEV_STATE_RELEASED;
+        lv_indev_read(pointer);
+    }
+    lv_indev_delete(pointer);
 }
 
 void click(lv_obj_t *root, const char *name)
@@ -114,6 +143,17 @@ int main(int argc, char **argv)
     descriptor->open(&context);
     lv_obj_update_layout(context.root);
 
+    const std::string mode = argv[3];
+    if (mode == "--panel-stdio" || mode == "--control-stdio") {
+        if (mode == "--panel-stdio") serve_panel(display, width, height);
+        else lilygo_control::simulator::serve(display, descriptor->id);
+        descriptor->close();
+        lv_display_delete(display);
+        lilygo_ui_fonts_deinit();
+        lv_deinit();
+        return 0;
+    }
+
     auto *surface      = lv_obj_find_by_name(context.root, "calculator_surface");
     auto *display_text = lv_obj_find_by_name(context.root, "calculator_display");
     auto *formula      = lv_obj_find_by_name(context.root, "calculator_formula");
@@ -153,7 +193,10 @@ int main(int argc, char **argv)
         return pixel.red != first.red || pixel.green != first.green || pixel.blue != first.blue;
     });
     assert(has_contrast);
-    assert(write_ppm(argv[3], width, height));
+    std::ofstream file(argv[3], std::ios::binary);
+    write_ppm(file, width, height);
+    file.close();
+    assert(file.good());
 
     descriptor->close();
     lv_display_delete(display);

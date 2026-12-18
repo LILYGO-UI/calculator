@@ -95,7 +95,7 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     target_compile_options(calculator-render-ui PRIVATE
         -Wall -Wextra -Wpedantic -UNDEBUG)
     target_link_libraries(calculator-render-ui PRIVATE
-        lilygo_ui_calculator_ui)
+        lilygo_ui_calculator_ui LilyGoUI::Control)
     foreach(viewport IN ITEMS portrait landscape)
         if(viewport STREQUAL "portrait")
             set(_width 568)
